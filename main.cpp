@@ -18,6 +18,11 @@ double dist(sf::Vector2<T1> p1, sf::Vector2<T2> p2)
 }
 
 const sf::Color GRAY(128, 128, 128, 255);
+const sf::Color RADAR_BACKGROUND(8, 20, 16);
+const sf::Color RADAR_GRID(27, 52, 42);
+const sf::Color RADAR_PRIMARY(101, 234, 164);
+const sf::Color RADAR_WARNING(255, 192, 105);
+const sf::Color RADAR_CONFLICT(255,  85, 85);
 
 ///
 ////////////////////////////////////////////////////////////
@@ -51,6 +56,9 @@ void handle(const sf::Event::TextEntered &textEnter, State &gs)
 
 void handle(const sf::Event::KeyPressed &keyPressed, State &gs)
 {
+    if(keyPressed.code == sf::Keyboard::Key::Escape){
+        gs.window.close();
+    }
 }
 
 void handle(const sf::Event::MouseMoved &mouseMoved, State &gs)
@@ -88,10 +96,9 @@ void doGUI(State &gs)
 
 void doGraphics(State &gs)
 {
-    gs.window.clear();
-    doGUI(gs);
+    gs.window.clear(RADAR_BACKGROUND);
 
-    // TODO: add here code to display shapes in your canvas
+    doGUI(gs);
 
     gs.window.display();
 }
@@ -101,14 +108,21 @@ void doGraphics(State &gs)
 int main()
 {
     State gs(800, 600, "Draw shapes");
-    gs.window.setFramerateLimit(50);
+    gs.window.setFramerateLimit(60);
 
     while (gs.window.isOpen()) // main loop
     {
         // event loop and handler through callbacks
         gs.window.handleEvents([&](const auto &event)
                                { handle(event, gs); });
+
+        if(!gs.window.isOpen()){
+            break;
+        }
+
         // Show update
         doGraphics(gs);
     }
+
+    return 0;
 }
