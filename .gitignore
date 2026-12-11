@@ -1,0 +1,6 @@
+build/
+FCG_Stages
+.DS_Store
+.vscode/
+.idea/
+cmake-build-*/
