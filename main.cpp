@@ -28,16 +28,51 @@ const sf::Color RADAR_CONFLICT(255,  85, 85);
 ///
 ////////////////////////////////////////////////////////////
 
+// Aircraft struct
+struct Aircraft {
+    std::string callsign;
+    sf::Vector2f position;
+    float heading;
+    float speed;
+    float altitude;
+};
+
 ////////////////////////////////////////////////////////////
 /// GUI state
 
 struct State
 {
     sf::RenderWindow window;
+    sf::View view;
+    sf::Font font;
+    std::vector<Aircraft> aircrafts;
 
     State(unsigned w, unsigned h, std::string title)
     {
         window = sf::RenderWindow(sf::VideoMode({w, h}), title);
+        view.setCenter({0.f, 0.f});
+        view.setSize({static_cast<float>(w), static_cast<float>(h)});
+        window.setView(view);
+
+        if(!font.openFromFile("resources/fonts/DejaVuSansMono.ttf")){
+            std::cerr << "Error loading font" << std::endl;
+            window.close();
+        }
+        aircrafts.push_back(
+            {"AZA142", {-200.f, -150.f}, 120.f, 220.f, 8000.f}
+        );
+
+        aircrafts.push_back(
+            {"BAW510", {200.f, -100.f}, 230.f, 260.f, 12000.f}
+        );
+
+        aircrafts.push_back(
+            {"DLH840", {250.f, 180.f}, 300.f, 190.f, 6000.f}
+        );
+
+        aircrafts.push_back(
+            {"RYR209", {-180.f, 200.f}, 45.f, 240.f, 10000.f}
+        );
     }
 };
 
@@ -76,8 +111,11 @@ void handle(const sf::Event::MouseButtonReleased &, State &gs)
 
 void handle(const sf::Event::Resized &resized, State &gs)
 {
-    sf::FloatRect visibleArea({0.f, 0.f}, sf::Vector2f(resized.size));
-    gs.window.setView(sf::View(visibleArea));
+    if(resized.size.x == 0 || resized.size.y == 0){
+        return;
+    }
+    gs.view.setSize(sf::Vector2f(resized.size));
+    gs.window.setView(gs.view);
 }
 
 template <typename T>
@@ -96,35 +134,31 @@ void doGUI(State &gs)
 }
 
 void drawGrid(State &gs) {
-    const sf::Vector2f size(gs.window.getSize());
-    const float width = size.x;
-    const float height = size.y;
+    const sf::Vector2f size = gs.view.getSize();
+    const float halfWidth = size.x / 2.f;
+    const float halfHeight = size.y / 2.f;
 
     const float spacing = 80.f;
 
-    const sf::Vector2f center = size / 2.f;
-
-    const float offsetX = std::fmod(center.x, spacing);
-    const float offsetY = std::fmod(center.y, spacing);
-
+    const float startX = std::ceil(-halfWidth / spacing) * spacing;
+    const float startY = std::ceil(-halfHeight / spacing) * spacing;
     sf::VertexArray grid(sf::PrimitiveType::Lines);
 
-    for (float x = offsetX; x <= width; x += spacing) {
-        grid.append(sf::Vertex{{x, 0.f}, RADAR_GRID});
-        grid.append(sf::Vertex{{x, height}, RADAR_GRID});
+    for (float x = startX; x <= halfWidth; x += spacing) {
+        grid.append(sf::Vertex{{x, -halfHeight}, RADAR_GRID});
+        grid.append(sf::Vertex{{x, halfHeight}, RADAR_GRID});
     }
 
-    for (float y = offsetY; y <= height; y += spacing) {
-        grid.append(sf::Vertex{{0.f, y}, RADAR_GRID});
-        grid.append(sf::Vertex{{width, y}, RADAR_GRID});
+    for (float y = startY; y <= halfHeight; y += spacing) {
+        grid.append(sf::Vertex{{-halfWidth, y}, RADAR_GRID});
+        grid.append(sf::Vertex{{halfWidth, y}, RADAR_GRID});
     }
 
     gs.window.draw(grid);
 }
 
 void drawRangeRings(State &gs) {
-    const sf::Vector2f size(gs.window.getSize());
-    const sf::Vector2f center = size / 2.f;
+    const sf::Vector2f center = {0.f, 0.f};
 
     const float spacing = 80.f;
 
@@ -145,8 +179,7 @@ void drawRunway(State &gs){
     sf::RectangleShape runway(sf::Vector2f(130.f, 16.f));
     runway.setOrigin(runway.getSize() / 2.f);
     runway.setPosition({
-        gs.window.getSize().x / 2.f,
-        gs.window.getSize().y / 2.f});
+        0.f, 0.f});
     runway.setFillColor(sf::Color(56, 96, 75));
     runway.setRotation(sf::degrees(-35.f));
     gs.window.draw(runway);
@@ -176,6 +209,36 @@ void drawRunway(State &gs){
     }
 }
 
+void drawAircraft(State &gs, const Aircraft &aircraft){
+    sf::ConvexShape symbol(3);
+
+    symbol.setPoint(0, {12.f, 0.f});
+    symbol.setPoint(1, {-8.f, -9.f});
+    symbol.setPoint(2, {-8.f, 9.f});
+
+    symbol.setFillColor(RADAR_PRIMARY);
+
+    symbol.setPosition(aircraft.position);
+    symbol.setRotation(sf::degrees(aircraft.heading - 90.f));
+
+    gs.window.draw(symbol);
+}
+
+void drawAircraftLabel(State &gs, const Aircraft &aircraft) {
+    sf::Text label(gs.font);
+    label.setCharacterSize(12);
+    label.setFillColor(RADAR_PRIMARY);
+
+    std::string info = aircraft.callsign + "\n" +
+        std::to_string(static_cast<int>(aircraft.altitude)) + " FT\n" +
+        std::to_string(static_cast<int>(aircraft.speed)) + " KT";
+
+    label.setString(info);
+
+    label.setPosition(aircraft.position + sf::Vector2f(18.f, -20.f));
+    gs.window.draw(label);
+}
+
 void doGraphics(State &gs)
 {
     gs.window.clear(RADAR_BACKGROUND);
@@ -183,6 +246,11 @@ void doGraphics(State &gs)
     drawGrid(gs);
     drawRangeRings(gs);
     drawRunway(gs);
+
+    for(const Aircraft &ac : gs.aircrafts){
+        drawAircraft(gs, ac);
+        drawAircraftLabel(gs, ac);
+    }
 
     doGUI(gs);
 
