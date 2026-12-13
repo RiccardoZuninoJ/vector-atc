@@ -25,6 +25,9 @@ const sf::Color RADAR_PRIMARY(101, 234, 164);
 const sf::Color RADAR_WARNING(255, 192, 105);
 const sf::Color RADAR_CONFLICT(255,  85, 85);
 
+const float UNITS_PER_NM = 8.f; 
+const float TIME_SCALE = 30.f; // Time simulation
+
 ///
 ////////////////////////////////////////////////////////////
 
@@ -123,6 +126,27 @@ void handle(const T &, State &gs)
 {
     // All unhandled events will end up here
 }
+
+void updateAircraft(Aircraft &aircraft, float deltaTime)
+{
+    const float radians = sf::degrees(aircraft.heading).asRadians();
+
+    const float speedPerSeconds = aircraft.speed / 3600.f * UNITS_PER_NM; // Speed in units per second from knots
+
+    sf::Vector2f velocity = {
+        std::sin(radians) * speedPerSeconds,
+        -std::cos(radians) * speedPerSeconds
+    };
+
+    aircraft.position = aircraft.position + velocity * deltaTime * TIME_SCALE;
+}
+
+void updateSimulation(State &gs, float deltaTime){
+    for(Aircraft &ac : gs.aircrafts){
+        updateAircraft(ac, deltaTime);
+    }
+}
+
 ///
 ////////////////////////////////////////////////////////////
 
@@ -264,8 +288,11 @@ int main()
     State gs(800, 600, "Vector ATC - Air Traffic Control Simulation");
     gs.window.setFramerateLimit(60);
 
+    sf::Clock clock;
+
     while (gs.window.isOpen()) // main loop
     {
+        float deltaTime = clock.restart().asSeconds();
         // event loop and handler through callbacks
         gs.window.handleEvents([&](const auto &event)
                                { handle(event, gs); });
@@ -274,6 +301,7 @@ int main()
             break;
         }
 
+        updateSimulation(gs, deltaTime);
         // Show update
         doGraphics(gs);
     }
