@@ -8,6 +8,9 @@
 #include <iostream>
 #include <math.h>
 #include <cmath>
+#include <optional>
+#include <algorithm>
+#include <cstddef>
 
 ////////////////////////////////////////////////////////////
 /// Utility
@@ -27,6 +30,8 @@ const sf::Color RADAR_CONFLICT(255,  85, 85);
 
 const float UNITS_PER_NM = 8.f; 
 const float TIME_SCALE = 30.f; // Time simulation
+
+const float GUI_PANEL_HEIGHT = 75.f;
 
 ///
 ////////////////////////////////////////////////////////////
@@ -49,6 +54,8 @@ struct State
     sf::View view;
     sf::Font font;
     std::vector<Aircraft> aircrafts;
+    std::optional<std::size_t> selectedAircraft;
+    bool paused = false;
 
     State(unsigned w, unsigned h, std::string title)
     {
@@ -95,9 +102,45 @@ void handle(const sf::Event::TextEntered &textEnter, State &gs)
 
 void handle(const sf::Event::KeyPressed &keyPressed, State &gs)
 {
+    using Key = sf::Keyboard::Key;
+
     if(keyPressed.code == sf::Keyboard::Key::Escape){
         gs.window.close();
+        return;
     }
+
+    if(keyPressed.code == Key::Space){
+        gs.paused = !gs.paused;
+        return;
+    }
+
+    if(!gs.selectedAircraft.has_value()){
+        return;
+    }
+
+    if(gs.selectedAircraft.value() >= gs.aircrafts.size()){
+        return;
+    }
+
+    Aircraft &ac = gs.aircrafts[gs.selectedAircraft.value()];
+
+    switch (keyPressed.code){
+        case Key::Left:
+            ac.heading -= 5.f;
+            break;
+        case Key::Right:
+            ac.heading += 5.f;
+            break;
+        case Key::Up:
+            ac.speed = std::clamp(ac.speed + 5.f, 100.f, 400.f);            
+            break;
+        case Key::Down:
+            ac.speed = std::clamp(ac.speed - 5.f, 100.f, 400.f);
+            break;
+        default:
+            break;
+    }
+    ac.heading = std::fmod(ac.heading + 360.f, 360.f);
 }
 
 void handle(const sf::Event::MouseMoved &mouseMoved, State &gs)
@@ -106,6 +149,27 @@ void handle(const sf::Event::MouseMoved &mouseMoved, State &gs)
 
 void handle(const sf::Event::MouseButtonPressed &mouseBP, State &gs)
 {
+    if(mouseBP.button != sf::Mouse::Button::Left)
+        return;
+    
+    if(mouseBP.position.y >= static_cast<float>(gs.window.getSize().y) - GUI_PANEL_HEIGHT){
+        return;
+    }
+    
+    const sf::Vector2f mousePosition = gs.window.mapPixelToCoords({mouseBP.position.x, mouseBP.position.y});
+
+    const double selectionRadius = 15.0;
+    double closestDistance = selectionRadius;
+
+    gs.selectedAircraft.reset();
+
+    for(std::size_t i = 0; i < gs.aircrafts.size(); ++i){
+        double distance = dist(mousePosition, gs.aircrafts[i].position);
+        if(distance < closestDistance){
+            closestDistance = distance;
+            gs.selectedAircraft = i;
+        }
+    }
 }
 
 void handle(const sf::Event::MouseButtonReleased &, State &gs)
@@ -142,6 +206,9 @@ void updateAircraft(Aircraft &aircraft, float deltaTime)
 }
 
 void updateSimulation(State &gs, float deltaTime){
+    if(gs.paused){
+        return;
+    }
     for(Aircraft &ac : gs.aircrafts){
         updateAircraft(ac, deltaTime);
     }
@@ -154,7 +221,52 @@ void updateSimulation(State &gs, float deltaTime){
 /// Graphics
 void doGUI(State &gs)
 {
-    // TODO: here code to display the menus
+    const sf::Vector2f size(gs.window.getSize());
+    const float panelHeight = GUI_PANEL_HEIGHT;
+
+    sf::View guiView(
+        sf::FloatRect({0.f, 0.f}, size)
+    );
+
+    gs.window.setView(guiView);
+    sf::RectangleShape panel({size.x, panelHeight});
+
+    panel.setPosition({0.f, size.y - panelHeight});
+
+    panel.setFillColor(sf::Color(20, 38, 30));
+
+    gs.window.draw(panel);
+
+    sf::Text status(gs.font);
+    status.setCharacterSize(13);
+    status.setString(gs.paused ? "PAUSED" : "RUNNING");
+    status.setFillColor(gs.paused ? RADAR_WARNING : RADAR_PRIMARY);
+    status.setPosition({12.f, size.y - panelHeight + 8.f});
+    gs.window.draw(status);
+
+    sf::Text selectedAircraftInfo(gs.font);
+    selectedAircraftInfo.setCharacterSize(13);
+    selectedAircraftInfo.setFillColor(RADAR_PRIMARY);
+    selectedAircraftInfo.setPosition({12.f, size.y - panelHeight + 30.f});
+    if(gs.selectedAircraft.has_value() && gs.selectedAircraft.value() < gs.aircrafts.size()){
+        const Aircraft &ac = gs.aircrafts[gs.selectedAircraft.value()];
+        std::string info = ac.callsign + " | ALT: " + std::to_string(static_cast<int>(ac.altitude)) + " FT | SPD: " + std::to_string(static_cast<int>(ac.speed)) + " KT | HDG: " + std::to_string(static_cast<int>(ac.heading)) + " DEG";
+        selectedAircraftInfo.setString(info);
+    } else {
+        selectedAircraftInfo.setString("NO AIRCRAFT SELECTED");
+    }
+    gs.window.draw(selectedAircraftInfo);
+
+    sf::Text controls(gs.font);
+
+    controls.setCharacterSize(11);
+    controls.setFillColor(sf::Color(137, 173, 152));
+    controls.setString("L/R Arrow: Change Heading | U/D Arrow: Change Speed | SPACE: Pause/Resume | ESC: Exit");
+    controls.setPosition({12.f, size.y - panelHeight + 52.f});
+
+    gs.window.draw(controls);
+
+    gs.window.setView(gs.view);
 }
 
 void drawGrid(State &gs) {
@@ -233,19 +345,30 @@ void drawRunway(State &gs){
     }
 }
 
-void drawAircraft(State &gs, const Aircraft &aircraft){
+void drawAircraft(State &gs, const Aircraft &aircraft, bool selected){
     sf::ConvexShape symbol(3);
 
     symbol.setPoint(0, {12.f, 0.f});
     symbol.setPoint(1, {-8.f, -9.f});
     symbol.setPoint(2, {-8.f, 9.f});
 
-    symbol.setFillColor(RADAR_PRIMARY);
+    symbol.setFillColor(selected ? sf::Color::White : RADAR_PRIMARY);
 
     symbol.setPosition(aircraft.position);
     symbol.setRotation(sf::degrees(aircraft.heading - 90.f));
 
     gs.window.draw(symbol);
+
+    if(selected){
+        sf::CircleShape selectionRing(15.f, 60);
+
+        selectionRing.setOrigin({15.f, 15.f});
+        selectionRing.setPosition(aircraft.position);
+        selectionRing.setFillColor(sf::Color::Transparent);
+        selectionRing.setOutlineColor(sf::Color::White);
+        selectionRing.setOutlineThickness(1.f);
+        gs.window.draw(selectionRing);
+    }
 }
 
 void drawAircraftLabel(State &gs, const Aircraft &aircraft) {
@@ -271,8 +394,11 @@ void doGraphics(State &gs)
     drawRangeRings(gs);
     drawRunway(gs);
 
-    for(const Aircraft &ac : gs.aircrafts){
-        drawAircraft(gs, ac);
+    for(std::size_t i = 0; i < gs.aircrafts.size(); ++i){
+        const Aircraft &ac = gs.aircrafts[i];
+        bool selected = gs.selectedAircraft.has_value() && gs.selectedAircraft.value() == i;
+
+        drawAircraft(gs, ac, selected);
         drawAircraftLabel(gs, ac);
     }
 
@@ -287,6 +413,7 @@ int main()
 {
     State gs(800, 600, "Vector ATC - Air Traffic Control Simulation");
     gs.window.setFramerateLimit(60);
+    gs.window.setKeyRepeatEnabled(false);
 
     sf::Clock clock;
 
