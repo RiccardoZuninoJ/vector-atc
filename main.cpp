@@ -32,6 +32,11 @@ const sf::Color RADAR_CONFLICT(255,  85, 85);
 const float UNITS_PER_NM = 8.f; 
 const float TIME_SCALE = 10.f; // Time simulation
 
+// Zoom
+const float MIN_ZOOM = 0.5f;
+const float MAX_ZOOM = 5.f;
+const float ZOOM_STEP = 1.1f;
+
 // Altitude limits
 const float MIN_ALTITUDE = 0.f;
 const float MAX_ALTITUDE = 30000.f;
@@ -77,6 +82,10 @@ struct State
     std::optional<std::size_t> selectedAircraft;
     bool showVerticalProfile = false;
     bool paused = false;
+    float zoomLevel = 1.f;
+
+    bool isPanning = false;
+    sf::Vector2i lastMousePosition{0, 0};
 
     State(unsigned w, unsigned h, std::string title)
     {
@@ -137,6 +146,20 @@ void handle(const sf::Event::KeyPressed &keyPressed, State &gs)
 
     if(keyPressed.code == Key::V){
         gs.showVerticalProfile = !gs.showVerticalProfile;
+        gs.isPanning = false;
+        return;
+    }
+
+    if(keyPressed.code == Key::R){
+        gs.zoomLevel = 1.f;
+        gs.isPanning = false;
+        gs.view.setCenter({0.f, 0.f});
+        gs.view.setSize(
+            sf::Vector2f(gs.window.getSize())
+        );
+
+        gs.window.setView(gs.view);
+
         return;
     }
 
@@ -175,23 +198,41 @@ void handle(const sf::Event::KeyPressed &keyPressed, State &gs)
     ac.heading = std::fmod(ac.heading + 360.f, 360.f);
 }
 
-void handle(const sf::Event::MouseMoved &mouseMoved, State &gs)
-{
+void handle(const sf::Event::MouseMoved &mouseMoved, State &gs){
+    if(!gs.isPanning || gs.showVerticalProfile){
+        return;
+    }
+
+    const sf::Vector2f previous = gs.window.mapPixelToCoords(gs.lastMousePosition, gs.view);
+
+    const sf::Vector2f current = gs.window.mapPixelToCoords(mouseMoved.position, gs.view);
+
+    gs.view.move(previous - current);
+
+    gs.lastMousePosition = mouseMoved.position;
+
+    gs.window.setView(gs.view);
 }
 
 void handle(const sf::Event::MouseButtonPressed &mouseBP, State &gs)
 {
-    if(mouseBP.button != sf::Mouse::Button::Left)
+    if(gs.showVerticalProfile)
         return;
-    
+
     if(mouseBP.position.y >= static_cast<float>(gs.window.getSize().y) - GUI_PANEL_HEIGHT){
         return;
     }
 
-    if(gs.showVerticalProfile)
+    if(mouseBP.button == sf::Mouse::Button::Right){
+        gs.isPanning = true;
+        gs.lastMousePosition = {mouseBP.position.x, mouseBP.position.y};
         return;
-    
-    const sf::Vector2f mousePosition = gs.window.mapPixelToCoords({mouseBP.position.x, mouseBP.position.y});
+    }
+
+    if(mouseBP.button != sf::Mouse::Button::Left)
+        return;
+
+    const sf::Vector2f mousePosition = gs.window.mapPixelToCoords(mouseBP.position, gs.view);
 
     const double selectionRadius = 15.0;
     double closestDistance = selectionRadius;
@@ -207,8 +248,38 @@ void handle(const sf::Event::MouseButtonPressed &mouseBP, State &gs)
     }
 }
 
-void handle(const sf::Event::MouseButtonReleased &, State &gs)
+void handle(const sf::Event::MouseWheelScrolled &wheel, State &gs){
+    if(gs.showVerticalProfile)
+        return;
+    
+    if(wheel.wheel != sf::Mouse::Wheel::Vertical){
+        return;
+    }
+
+    if(wheel.position.y >= static_cast<float>(gs.window.getSize().y) - GUI_PANEL_HEIGHT){
+        return;
+    }
+
+    const float oldZoom = gs.zoomLevel;
+
+    gs.zoomLevel = std::clamp(gs.zoomLevel * std::pow(ZOOM_STEP, wheel.delta), MIN_ZOOM, MAX_ZOOM);
+
+    const sf::Vector2f before = gs.window.mapPixelToCoords(wheel.position, gs.view);
+
+    gs.view.zoom(oldZoom / gs.zoomLevel);
+
+    const sf::Vector2f after = gs.window.mapPixelToCoords(wheel.position, gs.view);
+
+    gs.view.move(before - after);
+
+    gs.window.setView(gs.view);
+}
+
+void handle(const sf::Event::MouseButtonReleased &mouseBR, State &gs)
 {
+    if(mouseBR.button == sf::Mouse::Button::Right){
+        gs.isPanning = false;
+    }
 }
 
 void handle(const sf::Event::Resized &resized, State &gs)
@@ -216,8 +287,16 @@ void handle(const sf::Event::Resized &resized, State &gs)
     if(resized.size.x == 0 || resized.size.y == 0){
         return;
     }
-    gs.view.setSize(sf::Vector2f(resized.size));
+    gs.view.setSize(sf::Vector2f(resized.size) / gs.zoomLevel);
+
+    gs.isPanning = false;
+
     gs.window.setView(gs.view);
+}
+
+void handle(const sf::Event::FocusLost &, State &gs)
+{
+    gs.isPanning = false;
 }
 
 template <typename T>
@@ -288,7 +367,12 @@ void doGUI(State &gs)
 
     sf::Text status(gs.font);
     status.setCharacterSize(13);
-    status.setString(gs.paused ? "PAUSED" : "RUNNING");
+    std::string statusInfo = gs.paused ? "PAUSED" : "RUNNING";
+
+    statusInfo += " | ZOOM: " + std::to_string(static_cast<int>(gs.zoomLevel * 100.f)) + "%";
+
+    status.setString(statusInfo);
+
     status.setFillColor(gs.paused ? RADAR_WARNING : RADAR_PRIMARY);
     status.setPosition({12.f, size.y - panelHeight + 8.f});
     gs.window.draw(status);
@@ -310,7 +394,7 @@ void doGUI(State &gs)
 
     controls.setCharacterSize(11);
     controls.setFillColor(sf::Color(137, 173, 152));
-    controls.setString("Arrows: HDG/SPD | U/D Arrow: Change Speed | W/S: ALT | V: View | SPACE: Pause/Resume | ESC: Exit");
+    controls.setString("Arrows: HDG/SPD | W/S: ALT | V: View vertical | SPACE: Pause/Resume | Scroll: Zoom | RMB: Pan | R: Reset View | ESC: Exit");
     controls.setPosition({12.f, size.y - panelHeight + 52.f});
 
     gs.window.draw(controls);
@@ -320,23 +404,27 @@ void doGUI(State &gs)
 
 void drawGrid(State &gs) {
     const sf::Vector2f size = gs.view.getSize();
-    const float halfWidth = size.x / 2.f;
-    const float halfHeight = size.y / 2.f;
+    const sf::Vector2f center = gs.view.getCenter();
+    
+    const float left = center.x - size.x / 2.f;
+    const float right = center.x + size.x / 2.f;
+    const float top = center.y - size.y / 2.f;
+    const float bottom = center.y + size.y / 2.f;
 
     const float spacing = 80.f;
 
-    const float startX = std::ceil(-halfWidth / spacing) * spacing;
-    const float startY = std::ceil(-halfHeight / spacing) * spacing;
+    const float startX = std::ceil(left / spacing) * spacing;
+    const float startY = std::ceil(top / spacing) * spacing;
     sf::VertexArray grid(sf::PrimitiveType::Lines);
 
-    for (float x = startX; x <= halfWidth; x += spacing) {
-        grid.append(sf::Vertex{{x, -halfHeight}, RADAR_GRID});
-        grid.append(sf::Vertex{{x, halfHeight}, RADAR_GRID});
+    for (float x = startX; x <= right; x += spacing) {
+        grid.append(sf::Vertex{{x, bottom}, RADAR_GRID});
+        grid.append(sf::Vertex{{x, top}, RADAR_GRID});
     }
 
-    for (float y = startY; y <= halfHeight; y += spacing) {
-        grid.append(sf::Vertex{{-halfWidth, y}, RADAR_GRID});
-        grid.append(sf::Vertex{{halfWidth, y}, RADAR_GRID});
+    for (float y = startY; y <= bottom; y += spacing) {
+        grid.append(sf::Vertex{{left, y}, RADAR_GRID});
+        grid.append(sf::Vertex{{right, y}, RADAR_GRID});
     }
 
     gs.window.draw(grid);
