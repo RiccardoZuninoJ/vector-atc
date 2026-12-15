@@ -21,6 +21,7 @@ double dist(sf::Vector2<T1> p1, sf::Vector2<T2> p2)
     return sqrt((p1.x - p2.x) * (p1.x - p2.x) + (p1.y - p2.y) * (p1.y - p2.y));
 }
 
+// Colors
 const sf::Color GRAY(128, 128, 128, 255);
 const sf::Color RADAR_BACKGROUND(8, 20, 16);
 const sf::Color RADAR_GRID(27, 52, 42);
@@ -29,8 +30,13 @@ const sf::Color RADAR_WARNING(255, 192, 105);
 const sf::Color RADAR_CONFLICT(255,  85, 85);
 
 const float UNITS_PER_NM = 8.f; 
-const float TIME_SCALE = 30.f; // Time simulation
+const float TIME_SCALE = 10.f; // Time simulation
 
+// Altitude limits
+const float MIN_ALTITUDE = 0.f;
+const float MAX_ALTITUDE = 30000.f;
+
+// GUI panel height
 const float GUI_PANEL_HEIGHT = 75.f;
 
 ///
@@ -43,7 +49,21 @@ struct Aircraft {
     float heading;
     float speed;
     float altitude;
+
+    float targetAltitude = altitude;
+    float vSpeed = 1500.f; // Vertical speed in feet per minute
 };
+
+// Utilities
+std::string getVerticalStatus(const Aircraft &ac){
+    if(ac.altitude < ac.targetAltitude){
+        return "CLB";
+    }
+    if(ac.altitude > ac.targetAltitude){
+        return "DES";
+    }
+    return "LVL";
+}
 
 ////////////////////////////////////////////////////////////
 /// GUI state
@@ -55,6 +75,7 @@ struct State
     sf::Font font;
     std::vector<Aircraft> aircrafts;
     std::optional<std::size_t> selectedAircraft;
+    bool showVerticalProfile = false;
     bool paused = false;
 
     State(unsigned w, unsigned h, std::string title)
@@ -114,6 +135,11 @@ void handle(const sf::Event::KeyPressed &keyPressed, State &gs)
         return;
     }
 
+    if(keyPressed.code == Key::V){
+        gs.showVerticalProfile = !gs.showVerticalProfile;
+        return;
+    }
+
     if(!gs.selectedAircraft.has_value()){
         return;
     }
@@ -137,6 +163,12 @@ void handle(const sf::Event::KeyPressed &keyPressed, State &gs)
         case Key::Down:
             ac.speed = std::clamp(ac.speed - 5.f, 100.f, 400.f);
             break;
+        case Key::W:
+            ac.targetAltitude = std::clamp(ac.targetAltitude + 1000.f, MIN_ALTITUDE, MAX_ALTITUDE);
+            break;
+        case Key::S:
+            ac.targetAltitude = std::clamp(ac.targetAltitude - 1000.f, MIN_ALTITUDE, MAX_ALTITUDE);
+            break;
         default:
             break;
     }
@@ -155,6 +187,9 @@ void handle(const sf::Event::MouseButtonPressed &mouseBP, State &gs)
     if(mouseBP.position.y >= static_cast<float>(gs.window.getSize().y) - GUI_PANEL_HEIGHT){
         return;
     }
+
+    if(gs.showVerticalProfile)
+        return;
     
     const sf::Vector2f mousePosition = gs.window.mapPixelToCoords({mouseBP.position.x, mouseBP.position.y});
 
@@ -191,6 +226,18 @@ void handle(const T &, State &gs)
     // All unhandled events will end up here
 }
 
+void updateAltitude(Aircraft &aircraft, float deltaTime){
+    const float difference = aircraft.targetAltitude - aircraft.altitude;
+
+    const float maxChange = aircraft.vSpeed / 60.f * deltaTime * TIME_SCALE; // Convert vSpeed from feet per minute to feet per second
+
+    if(std::abs(difference) <= std::abs(maxChange)){
+        aircraft.altitude = aircraft.targetAltitude;
+    } else {
+        aircraft.altitude += (difference > 0 ? maxChange : -maxChange);
+    }
+}
+
 void updateAircraft(Aircraft &aircraft, float deltaTime)
 {
     const float radians = sf::degrees(aircraft.heading).asRadians();
@@ -203,6 +250,8 @@ void updateAircraft(Aircraft &aircraft, float deltaTime)
     };
 
     aircraft.position = aircraft.position + velocity * deltaTime * TIME_SCALE;
+
+    updateAltitude(aircraft, deltaTime);
 }
 
 void updateSimulation(State &gs, float deltaTime){
@@ -261,7 +310,7 @@ void doGUI(State &gs)
 
     controls.setCharacterSize(11);
     controls.setFillColor(sf::Color(137, 173, 152));
-    controls.setString("L/R Arrow: Change Heading | U/D Arrow: Change Speed | SPACE: Pause/Resume | ESC: Exit");
+    controls.setString("Arrows: HDG/SPD | U/D Arrow: Change Speed | W/S: ALT | V: View | SPACE: Pause/Resume | ESC: Exit");
     controls.setPosition({12.f, size.y - panelHeight + 52.f});
 
     gs.window.draw(controls);
@@ -377,7 +426,7 @@ void drawAircraftLabel(State &gs, const Aircraft &aircraft) {
     label.setFillColor(RADAR_PRIMARY);
 
     std::string info = aircraft.callsign + "\n" +
-        std::to_string(static_cast<int>(aircraft.altitude)) + " FT\n" +
+        std::to_string(static_cast<int>(aircraft.altitude)) + " FT " + getVerticalStatus(aircraft) + "\n" +
         std::to_string(static_cast<int>(aircraft.speed)) + " KT";
 
     label.setString(info);
@@ -386,21 +435,160 @@ void drawAircraftLabel(State &gs, const Aircraft &aircraft) {
     gs.window.draw(label);
 }
 
+void drawVerticalProfile(State &gs){
+    const sf::Vector2f size(gs.window.getSize());
+
+    if(size.x < 320.f || size.y < 240.f){
+        return;
+    }
+
+    sf::View profileView(sf::FloatRect({0.f, 0.f}, size));
+    gs.window.setView(profileView);
+
+    sf::Text title(gs.font);
+    title.setCharacterSize(18);
+    title.setFillColor(RADAR_PRIMARY);
+    title.setString("VERTICAL PROFILE DISPLAY");
+    title.setPosition({15.f, 12.f});
+
+    gs.window.draw(title);
+
+    if(!gs.selectedAircraft.has_value() || gs.selectedAircraft.value() >= gs.aircrafts.size()){
+        title.setCharacterSize(13);
+        title.setPosition({15.f, 45.f});
+        title.setString("Selected an aircraft in radar view.");
+
+        gs.window.draw(title);
+        gs.window.setView(gs.view);
+        return;
+    }
+
+    const Aircraft &ac = gs.aircrafts[gs.selectedAircraft.value()];
+
+    //Draw vertical profile for selected AC
+    const float left = 75.f;
+    const float right = size.x - 25.f;
+    const float top = 85.f;
+    const float bottom = size.y - GUI_PANEL_HEIGHT - 35.f;
+
+    const float width = right - left;
+    const float height = bottom - top;
+
+    const float minutesToTarget = std::abs(ac.targetAltitude - ac.altitude) / (ac.vSpeed);
+
+    const float maxMinutes = std::max(20.f, std::ceil(minutesToTarget / 5.f) * 5.f);
+
+    sf::Text details(gs.font);
+    details.setCharacterSize(13);
+    details.setFillColor(RADAR_PRIMARY);
+    details.setPosition({15.f, 42.f});
+
+    const int totalSeconds = static_cast<int>(std::ceil(minutesToTarget * 60.f));
+    const int min = totalSeconds / 60;
+    const int sec = totalSeconds % 60;
+
+    details.setString(
+        ac.callsign + " | " +
+        getVerticalStatus(ac) + " | " +
+        " CURRENT: " + std::to_string(static_cast<int>(ac.altitude)) + " FT | TARGET: " +
+        std::to_string(static_cast<int>(ac.targetAltitude)) + " FT | " + "TIME TO TARGET: " +
+        std::to_string(static_cast<int>(min)) + "min " + std::to_string(static_cast<int>(sec)) + "s" 
+    );
+
+    gs.window.draw(details);
+
+    // Draw axes and grid
+    sf::VertexArray profileGrid(sf::PrimitiveType::Lines);
+
+    for(float alt = 0.f; alt <= MAX_ALTITUDE; alt += 5000.f){
+        float y = bottom - alt / MAX_ALTITUDE * height;
+
+        profileGrid.append(sf::Vertex{{left, y}, RADAR_GRID});
+        profileGrid.append(sf::Vertex{{right, y}, RADAR_GRID});
+
+        sf::Text altitudeLabel(gs.font);
+        altitudeLabel.setCharacterSize(11);
+        altitudeLabel.setFillColor(RADAR_PRIMARY);
+
+        altitudeLabel.setString(std::to_string(static_cast<int>(alt)));
+        altitudeLabel.setPosition({15.f, y - 7.f});
+        gs.window.draw(altitudeLabel);
+    }
+
+    for(float minutes = 0.f; minutes <= maxMinutes; minutes+=5.f){
+        float x = left + minutes / maxMinutes * width;
+
+        profileGrid.append(sf::Vertex{{x, top}, RADAR_GRID});
+        profileGrid.append(sf::Vertex{{x, bottom}, RADAR_GRID});
+
+        sf::Text timeLabel(gs.font);
+        timeLabel.setCharacterSize(11);
+        timeLabel.setFillColor(RADAR_PRIMARY);
+
+        timeLabel.setString(
+            std::to_string(static_cast<int>(minutes)));
+
+        timeLabel.setPosition({x - 10.f, bottom + 8.f});
+
+        gs.window.draw(timeLabel);
+    }
+
+    gs.window.draw(profileGrid);
+
+    sf::Vector2f currentPoint = {
+        left,
+        bottom - ac.altitude / MAX_ALTITUDE * height
+    };
+
+    sf::Vector2f targetPoint = {
+        left + minutesToTarget / maxMinutes * width,
+        bottom - ac.targetAltitude / MAX_ALTITUDE * height
+    };
+
+    sf::Vector2f finalPoint = {
+        right,
+        targetPoint.y
+    };
+
+    sf::VertexArray profile(sf::PrimitiveType::LineStrip);
+
+    profile.append(sf::Vertex{currentPoint, RADAR_PRIMARY});
+    profile.append(sf::Vertex{targetPoint, RADAR_PRIMARY});
+    profile.append({sf::Vertex{finalPoint, RADAR_PRIMARY}});
+
+    sf::VertexArray targetLine(sf::PrimitiveType::Lines);
+
+    targetLine.append(sf::Vertex{{left, targetPoint.y}, RADAR_WARNING});
+    targetLine.append(sf::Vertex{{right, targetPoint.y}, RADAR_WARNING});
+
+    gs.window.draw(targetLine);
+    
+    gs.window.draw(profile);
+    gs.window.setView(gs.view);
+
+}
+
 void doGraphics(State &gs)
 {
     gs.window.clear(RADAR_BACKGROUND);
 
-    drawGrid(gs);
-    drawRangeRings(gs);
-    drawRunway(gs);
+    if(gs.showVerticalProfile)
+    {
+    drawVerticalProfile(gs);
+    }else {
+        drawGrid(gs);
+        drawRangeRings(gs);
+        drawRunway(gs);
 
-    for(std::size_t i = 0; i < gs.aircrafts.size(); ++i){
-        const Aircraft &ac = gs.aircrafts[i];
-        bool selected = gs.selectedAircraft.has_value() && gs.selectedAircraft.value() == i;
+        for(std::size_t i = 0; i < gs.aircrafts.size(); ++i){
+            const Aircraft &ac = gs.aircrafts[i];
+            bool selected = gs.selectedAircraft.has_value() && gs.selectedAircraft.value() == i;
 
-        drawAircraft(gs, ac, selected);
-        drawAircraftLabel(gs, ac);
+            drawAircraft(gs, ac, selected);
+            drawAircraftLabel(gs, ac);
+        }
     }
+    
 
     doGUI(gs);
 
