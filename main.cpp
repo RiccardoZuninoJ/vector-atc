@@ -6,11 +6,12 @@
 #include <vector>
 #include <string>
 #include <iostream>
-#include <math.h>
+#include <cstdint>
 #include <cmath>
 #include <optional>
 #include <algorithm>
 #include <cstddef>
+#include <deque>
 
 ////////////////////////////////////////////////////////////
 /// Utility
@@ -28,6 +29,11 @@ const sf::Color RADAR_GRID(27, 52, 42);
 const sf::Color RADAR_PRIMARY(101, 234, 164);
 const sf::Color RADAR_WARNING(255, 192, 105);
 const sf::Color RADAR_CONFLICT(255,  85, 85);
+
+//Settings
+const float HISTORY_INTERVAL = 15.f;
+const std::size_t MAX_HISTORY_POINTS = 6;
+const float PREDICTION_MINUTES = 3.f;
 
 const float UNITS_PER_NM = 8.f; 
 const float TIME_SCALE = 10.f; // Time simulation
@@ -57,6 +63,9 @@ struct Aircraft {
 
     float targetAltitude = altitude;
     float vSpeed = 1500.f; // Vertical speed in feet per minute
+
+    std::deque<sf::Vector2f> history;
+    float historyElapsed = 0.f;
 };
 
 // Utilities
@@ -80,6 +89,8 @@ struct State
     sf::Font font;
     std::vector<Aircraft> aircrafts;
     std::optional<std::size_t> selectedAircraft;
+    bool showHistory = true;
+    bool showPrediction = true;
     bool showVerticalProfile = false;
     bool paused = false;
     float zoomLevel = 1.f;
@@ -134,8 +145,19 @@ void handle(const sf::Event::KeyPressed &keyPressed, State &gs)
 {
     using Key = sf::Keyboard::Key;
 
+    // Global commands
     if(keyPressed.code == sf::Keyboard::Key::Escape){
         gs.window.close();
+        return;
+    }
+
+    if(keyPressed.code == Key::H){
+        gs.showHistory = !gs.showHistory;
+        return;
+    }
+
+    if(keyPressed.code == Key::P){
+        gs.showPrediction = !gs.showPrediction;
         return;
     }
 
@@ -317,20 +339,38 @@ void updateAltitude(Aircraft &aircraft, float deltaTime){
     }
 }
 
+sf::Vector2f getHorizontalVelocity(const Aircraft &ac){
+    const float radians = sf::degrees(ac.heading).asRadians();
+
+    const float speedPerSecond = ac.speed / 3600.f * UNITS_PER_NM;
+
+    return {
+        std::sin(radians) * speedPerSecond,
+        -std::cos(radians) * speedPerSecond
+    };
+}
+
+void updateHistory(Aircraft &ac, float deltaTime){
+    ac.historyElapsed += deltaTime * TIME_SCALE;
+    if(ac.historyElapsed >= HISTORY_INTERVAL){
+        ac.history.push_back(ac.position);
+        ac.historyElapsed = std::fmod(ac.historyElapsed, HISTORY_INTERVAL);
+        
+        if(ac.history.size() > MAX_HISTORY_POINTS){
+            ac.history.pop_front();
+        }
+    }
+}
+
 void updateAircraft(Aircraft &aircraft, float deltaTime)
 {
-    const float radians = sf::degrees(aircraft.heading).asRadians();
-
-    const float speedPerSeconds = aircraft.speed / 3600.f * UNITS_PER_NM; // Speed in units per second from knots
-
-    sf::Vector2f velocity = {
-        std::sin(radians) * speedPerSeconds,
-        -std::cos(radians) * speedPerSeconds
-    };
+    sf::Vector2f velocity = getHorizontalVelocity(aircraft);
 
     aircraft.position = aircraft.position + velocity * deltaTime * TIME_SCALE;
 
     updateAltitude(aircraft, deltaTime);
+
+    updateHistory(aircraft, deltaTime);
 }
 
 void updateSimulation(State &gs, float deltaTime){
@@ -394,7 +434,7 @@ void doGUI(State &gs)
 
     controls.setCharacterSize(11);
     controls.setFillColor(sf::Color(137, 173, 152));
-    controls.setString("Arrows: HDG/SPD | W/S: ALT | V: View vertical | SPACE: Pause/Resume | Scroll: Zoom | RMB: Pan | R: Reset View | ESC: Exit");
+    controls.setString("Arrows: HDG/SPD | W/S: ALT | V: View vertical | SPACE: Pause/Resume | Scroll: Zoom | RMB: Pan | R: Reset View | H: Show/Hide Trail | P: Show/Hide Heading | ESC: Exit");
     controls.setPosition({12.f, size.y - panelHeight + 52.f});
 
     gs.window.draw(controls);
@@ -521,6 +561,66 @@ void drawAircraftLabel(State &gs, const Aircraft &aircraft) {
 
     label.setPosition(aircraft.position + sf::Vector2f(18.f, -20.f));
     gs.window.draw(label);
+}
+
+void drawAircraftHistory(State &gs, const Aircraft &ac){
+    const std::size_t count = ac.history.size();
+    const float radius = 2.f;
+
+    if(count == 0){
+        return;
+    }
+
+    for(std::size_t i = 0; i < count; ++i){
+        sf::CircleShape point(radius, 12);
+        point.setOrigin({radius, radius});
+        point.setPosition(ac.history[i]);
+
+        const float opacity = static_cast<float>(i + 1) / static_cast<float>(count);
+        sf::Color color = RADAR_PRIMARY;
+        color.a = static_cast<std::uint8_t>(opacity * 200.f);
+
+        point.setFillColor(color);
+
+        gs.window.draw(point);
+
+    }
+}
+
+void drawAircraftPrediction(State &gs, const Aircraft &ac){
+    const sf::Vector2f velocity = getHorizontalVelocity(ac);
+
+    const float duration = PREDICTION_MINUTES * 60.f;
+
+    sf::VertexArray prediction(sf::PrimitiveType::Lines);
+
+    const sf::Color color(101, 234, 164, 170);
+
+    for(float t = 0.f; t < duration; t+=10.f){
+        const sf::Vector2f start = ac.position + velocity * t;
+
+        const sf::Vector2f end = ac.position + velocity * std::min(t + 5.f, duration);
+
+        prediction.append(sf::Vertex{start, color});
+        prediction.append(sf::Vertex{end, color});
+    }
+
+    const float length = std::sqrt(velocity.x * velocity.x + velocity.y * velocity.y);
+
+    const sf::Vector2f perpendicular = {-velocity.y / length, velocity.x / length};
+
+    const float tickSize = 4.f;
+
+    for(float t = 60.f; t<=duration; t += 60.f ){
+        const sf::Vector2f center = ac.position + velocity * t;
+        const sf::Vector2f start = center - perpendicular * tickSize;
+        const sf::Vector2f end = center + perpendicular * tickSize;
+
+        prediction.append(sf::Vertex{start, color});
+        prediction.append(sf::Vertex{end, color});
+    }
+
+    gs.window.draw(prediction);
 }
 
 void drawVerticalProfile(State &gs){
@@ -667,13 +767,21 @@ void doGraphics(State &gs)
         drawGrid(gs);
         drawRangeRings(gs);
         drawRunway(gs);
-
         for(std::size_t i = 0; i < gs.aircrafts.size(); ++i){
             const Aircraft &ac = gs.aircrafts[i];
             bool selected = gs.selectedAircraft.has_value() && gs.selectedAircraft.value() == i;
 
+            if(gs.showHistory){
+                drawAircraftHistory(gs, ac);
+            }
+            if(gs.showPrediction){
+                drawAircraftPrediction(gs, ac);
+            }
+
             drawAircraft(gs, ac, selected);
             drawAircraftLabel(gs, ac);
+
+            
         }
     }
     
