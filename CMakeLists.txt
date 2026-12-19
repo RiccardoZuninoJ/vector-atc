@@ -17,6 +17,11 @@ FetchContent_MakeAvailable(SFML)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED True)
 
-add_executable(vector_atc main.cpp)
+add_executable(vector_atc 
+    src/main.cpp
+    src/State.cpp
+    src/Simulation.cpp
+    src/Events.cpp
+    src/Graphics.cpp)
 target_link_libraries(vector_atc PRIVATE SFML::Graphics)
 
