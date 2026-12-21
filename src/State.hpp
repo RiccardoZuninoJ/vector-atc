@@ -21,6 +21,9 @@ struct State
     bool paused = false;
     float zoomLevel = 1.f;
 
+    float trafficSpawnElapsed = 0.f;
+    float trafficSpawnInterval = 0.f;
+
     bool isPanning = false;
     sf::Vector2i lastMousePosition{0, 0};
 

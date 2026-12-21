@@ -61,6 +61,14 @@ namespace {
             return;
         }
 
+        if(keyPressed.code == Key::N){
+            if(!gs.paused){
+                spawnIncomingAircraft(gs);
+            }
+
+            return;
+        }
+
         if(!gs.selectedAircraft.has_value()){
             return;
         }

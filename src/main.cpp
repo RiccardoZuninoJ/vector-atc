@@ -6,6 +6,7 @@
 #include "Simulation.hpp"
 #include "Events.hpp"
 #include "Graphics.hpp"
+#include "Traffic.hpp"
 
 #include <SFML/System/Clock.hpp>
 
@@ -14,6 +15,7 @@
 int main()
 {
     State gs(800, 600, "Vector ATC - Air Traffic Control Simulation");
+    spawnTraffic(gs, INITIAL_AIRCRAFT_COUNT);
     gs.window.setFramerateLimit(60);
     gs.window.setKeyRepeatEnabled(false);
 
@@ -29,6 +31,7 @@ int main()
         }
 
         updateSimulation(gs, deltaTime);
+        updateTraffic(gs, deltaTime);
         // Show update
         doGraphics(gs);
     }

@@ -34,6 +34,8 @@ namespace {
 
         statusInfo += " | ZOOM: " + std::to_string(static_cast<int>(gs.zoomLevel * 100.f)) + "%";
 
+        statusInfo += " | TRAFFIC IN AIRSPACE: " + std::to_string(gs.aircrafts.size()) + "/" + std::to_string(MAX_AIRCRAFT_COUNT);
+
         status.setString(statusInfo);
 
         status.setFillColor(gs.paused ? RADAR_WARNING : RADAR_PRIMARY);
@@ -57,7 +59,7 @@ namespace {
 
         controls.setCharacterSize(11);
         controls.setFillColor(sf::Color(137, 173, 152));
-        controls.setString("Arrows: HDG/SPD | W/S: ALT | V: View vertical | SPACE: Pause/Resume | Scroll: Zoom | RMB: Pan | R: Reset View | H: Show/Hide Trail | P: Show/Hide Heading | ESC: Exit");
+        controls.setString("Arrows: HDG/SPD | W/S: ALT | V: View vertical | SPACE: Pause/Resume | Scroll: Zoom | RMB: Pan | R: Reset View | H: Show/Hide Trail | P: Show/Hide Heading | N: New aircraft | ESC: Exit");
         controls.setPosition({12.f, size.y - panelHeight + 52.f});
 
         gs.window.draw(controls);
