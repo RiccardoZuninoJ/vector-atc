@@ -7,6 +7,7 @@
 #include "Events.hpp"
 #include "Graphics.hpp"
 #include "Traffic.hpp"
+#include "Conflict.hpp"
 
 #include <SFML/System/Clock.hpp>
 
@@ -32,6 +33,7 @@ int main()
 
         updateSimulation(gs, deltaTime);
         updateTraffic(gs, deltaTime);
+        updateConflicts(gs);
         // Show update
         doGraphics(gs);
     }

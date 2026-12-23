@@ -23,6 +23,7 @@ add_executable(vector_atc
     src/Simulation.cpp
     src/Events.cpp
     src/Graphics.cpp
-    src/Traffic.cpp)
+    src/Traffic.cpp
+    src/Conflict.cpp)
 target_link_libraries(vector_atc PRIVATE SFML::Graphics)
 

@@ -4,6 +4,12 @@
 #include <deque>
 #include <string>
 
+enum class ConflictLevel {
+    None,
+    Warning,
+    Active
+};
+
 // Aircraft struct
 struct Aircraft {
     std::string callsign;
@@ -17,4 +23,5 @@ struct Aircraft {
 
     std::deque<sf::Vector2f> history;
     float historyElapsed = 0.f;
+    ConflictLevel conflictLevel = ConflictLevel::None;
 };

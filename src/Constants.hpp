@@ -50,3 +50,8 @@ inline constexpr float INITIAL_SPAWN_RADIUS = 200.f;
 inline constexpr float MIN_SPAWN_DISTANCE = 5.f * UNITS_PER_NM;
 inline constexpr std::size_t MAX_SPAWN_ATTEMPTS = 200;
 
+//Conflict detection
+inline constexpr float MIN_HORIZONTAL_SEPARATION = 5.f * UNITS_PER_NM;
+inline constexpr float MIN_VERTICAL_SEPARATION = 1000.f;
+
+inline constexpr float CONFLICT_PREDICTION_TIME = PREDICTION_MINUTES * 60.f;

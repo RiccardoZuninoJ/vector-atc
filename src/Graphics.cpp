@@ -12,6 +12,13 @@
 namespace {
     void doGUI(State &gs)
     {
+        const auto conflictingAircrafts = std::count_if(
+            gs.aircrafts.begin(),
+            gs.aircrafts.end(),
+            [](const Aircraft &ac){
+                return ac.conflictLevel == ConflictLevel::Active;
+            }
+        );
         const sf::Vector2f size(gs.window.getSize());
         const float panelHeight = GUI_PANEL_HEIGHT;
 
@@ -36,6 +43,7 @@ namespace {
 
         statusInfo += " | TRAFFIC IN AIRSPACE: " + std::to_string(gs.aircrafts.size()) + "/" + std::to_string(MAX_AIRCRAFT_COUNT);
 
+        statusInfo += " | CONFLICT AC: " + std::to_string(conflictingAircrafts);
         status.setString(statusInfo);
 
         status.setFillColor(gs.paused ? RADAR_WARNING : RADAR_PRIMARY);
@@ -147,6 +155,17 @@ namespace {
         }
     }
 
+    sf::Color getAircraftColor(const Aircraft &ac){
+        switch(ac.conflictLevel){
+            case ConflictLevel::Active:
+                return RADAR_CONFLICT;
+            case ConflictLevel::Warning:
+                return RADAR_WARNING;
+            default:
+                return RADAR_PRIMARY;
+        }
+    }
+
     void drawAircraft(State &gs, const Aircraft &aircraft, bool selected){
         sf::ConvexShape symbol(3);
 
@@ -154,7 +173,11 @@ namespace {
         symbol.setPoint(1, {-8.f, -9.f});
         symbol.setPoint(2, {-8.f, 9.f});
 
-        symbol.setFillColor(selected ? sf::Color::White : RADAR_PRIMARY);
+        sf::Color color = getAircraftColor(aircraft);
+        if(selected && aircraft.conflictLevel == ConflictLevel::None){
+            color = sf::Color::White;
+        }
+        symbol.setFillColor(color);
 
         symbol.setPosition(aircraft.position);
         symbol.setRotation(sf::degrees(aircraft.heading - 90.f));
@@ -176,12 +199,17 @@ namespace {
     void drawAircraftLabel(State &gs, const Aircraft &aircraft) {
         sf::Text label(gs.font);
         label.setCharacterSize(12);
-        label.setFillColor(RADAR_PRIMARY);
+        label.setFillColor(getAircraftColor(aircraft));
 
         std::string info = aircraft.callsign + "\n" +
             std::to_string(static_cast<int>(aircraft.altitude)) + " FT " + getVerticalStatus(aircraft) + "\n" +
             std::to_string(static_cast<int>(aircraft.speed)) + " KT";
 
+        if(aircraft.conflictLevel == ConflictLevel::Active){
+            info += "\nCONFLICT";
+        }else if(aircraft.conflictLevel == ConflictLevel::Warning){
+            info += "\nWARNING";
+        }
         label.setString(info);
 
         label.setPosition(aircraft.position + sf::Vector2f(18.f, -20.f));
@@ -219,7 +247,7 @@ namespace {
 
         sf::VertexArray prediction(sf::PrimitiveType::Lines);
 
-        const sf::Color color(101, 234, 164, 170);
+        const sf::Color color = getAircraftColor(ac);
 
         for(float t = 0.f; t < duration; t+=10.f){
             const sf::Vector2f start = ac.position + velocity * t;
